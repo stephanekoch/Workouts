@@ -448,11 +448,10 @@ body,button,input,select{font-family:'Google Sans Flex','Figtree',sans-serif;}
       </div>
       <div class="hdr-mid">
         <div class="app-title">Tracker</div>
-        <div class="app-sub"><span id="app-sub-normal">Health &amp; Chinese</span><span id="app-sub-done" style="display:none;color:#1f6e41;font-weight:700;">Day complete</span> <span style="opacity:.7;cursor:pointer;" onclick="showDiag()">· v83</span></div>
+        <div class="app-sub"><span id="app-sub-normal">Health &amp; Chinese</span><span id="app-sub-done" style="display:none;color:#1f6e41;font-weight:700;">Day complete</span> <span style="opacity:.7;cursor:pointer;" onclick="showDiag()">· v84</span></div>
         <div id="sync-note" style="display:none;font-size:10px;color:var(--muted);margin-top:2px;"></div>
       </div>
       <div class="hdr-right">
-        <canvas id="fav-canvas" width="28" height="28" style="display:none"></canvas>
         <div id="hdr-streak" style="display:none;text-align:right;line-height:1.1;">
           <div style="font-size:18px;font-weight:600;" id="hdr-streak-n">0</div>
           <div style="font-size:10px;color:var(--muted);">streak</div>
@@ -766,23 +765,9 @@ const WORKOUT_TARGET = 4; let gymMetric = 'sessions';
 let pendingSave = null, rangeDays = 91, studyFilter = {hackChinese:true,duChinese:false,yoyoChinese:false}, chartsBuilt = false;
 
 // Favicon
-(function(){
-  const c = document.getElementById('fav-canvas'), ctx = c.getContext('2d'), s = 28;
-  ctx.fillStyle = '#e85d40';
-  if(ctx.roundRect) ctx.roundRect(0,0,s,s,s*0.22); else ctx.rect(0,0,s,s);
-  ctx.fill();
-  const pad=0.10, W=1-pad*2, x=f=>s*(pad+f*W);
-  ctx.fillStyle='rgba(255,255,255,0.22)';
-  ctx.beginPath();ctx.moveTo(x(0),s*.82);ctx.lineTo(x(.33),s*.30);ctx.lineTo(x(.62),s*.82);ctx.closePath();ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,0.55)';
-  ctx.beginPath();ctx.moveTo(x(.16),s*.82);ctx.lineTo(x(.46),s*.26);ctx.lineTo(x(.74),s*.82);ctx.closePath();ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,0.92)';
-  ctx.beginPath();ctx.moveTo(x(.34),s*.82);ctx.lineTo(x(.62),s*.22);ctx.lineTo(x(1.0),s*.82);ctx.closePath();ctx.fill();
-  ctx.fillStyle='white';
-  ctx.beginPath();ctx.moveTo(x(.62),s*.22);ctx.lineTo(x(.53),s*.40);ctx.lineTo(x(.71),s*.40);ctx.closePath();ctx.fill();
-  const link=document.createElement('link');link.rel='icon';link.href=c.toDataURL();document.head.appendChild(link);
-  const apple=document.createElement('link');apple.rel='apple-touch-icon';apple.href=c.toDataURL();document.head.appendChild(apple);
-})();
+[['icon','/favicon-v3.png'],['apple-touch-icon','/icon-v3-192.png']].forEach(([rel,href])=>{
+  const l=document.createElement('link'); l.rel=rel; l.href=href; document.head.appendChild(l);
+});
 
 // Icon data URLs
 function makeIcon(color, letter, size=48){
@@ -2439,7 +2424,7 @@ function showDiag(){
   const L=[];
   const row=(k,v)=>L.push('<div><b style="color:#1a1a1a">'+k+':</b> '+v+'</div>');
   const bw=entries.filter(e=>e.bodyweight);
-  row("version","v83");
+  row("version","v84");
   row('last load error', window.__lastLoadError || 'none');
   row('script version', window.__scriptVersion || '<span style="color:#c0392b">unknown — old Apps Script</span>');
   const _c=readCache(); row('cache', _c ? _c.rows.length+' rows, saved '+new Date(_c.at).toLocaleTimeString() : 'empty');

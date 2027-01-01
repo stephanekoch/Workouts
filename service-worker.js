@@ -15,7 +15,7 @@ self.addEventListener('push', event => {
       // A fully transparent image, not an omitted one: leaving icon unset makes
       // Android fill the slot with a generated letter avatar instead.
       icon: '/blank.png',
-      badge: '/icon-192.png',
+      badge: '/badge-96.png',       // status-bar silhouette: only its shape shows
       tag: 'daily-reminder',        // replaces rather than stacks
       renotify: false,
       requireInteraction: false,
