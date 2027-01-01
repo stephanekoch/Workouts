@@ -448,7 +448,7 @@ body,button,input,select{font-family:'Google Sans Flex','Figtree',sans-serif;}
       </div>
       <div class="hdr-mid">
         <div class="app-title">Tracker</div>
-        <div class="app-sub"><span id="app-sub-normal">Health &amp; Chinese</span><span id="app-sub-done" style="display:none;color:#1f6e41;font-weight:700;">Day complete</span> <span style="opacity:.7;cursor:pointer;" onclick="showDiag()">· v84</span></div>
+        <div class="app-sub"><span id="app-sub-normal">Health &amp; Chinese</span><span id="app-sub-done" style="display:none;color:#1f6e41;font-weight:700;">Day complete</span> <span style="opacity:.7;cursor:pointer;" onclick="showDiag()">· v85</span></div>
         <div id="sync-note" style="display:none;font-size:10px;color:var(--muted);margin-top:2px;"></div>
       </div>
       <div class="hdr-right">
@@ -1363,11 +1363,27 @@ function weeklyStudyCalc(filtered){
   const w=Object.values(weeks); return {labels:w.map(x=>x.label),data:w.map(x=>x.sum)};
 }
 
+// Smooth curve that still passes through every real value and never overshoots it
+// (monotone cubic: no invented peaks or dips between points)
+function smoothPath(p){
+  const n=p.length, f=v=>v.toFixed(1);
+  if(!n) return '';
+  let d='M'+f(p[0][0])+','+f(p[0][1]);
+  if(n===1) return d+'l0.01,0';              // a lone reading shows as a dot
+  const h=[],k=[],m=[];
+  for(let i=0;i<n-1;i++){ h[i]=p[i+1][0]-p[i][0]; k[i]=(p[i+1][1]-p[i][1])/h[i]; }
+  m[0]=k[0]; m[n-1]=k[n-2];
+  for(let i=1;i<n-1;i++) m[i] = k[i-1]*k[i]<=0 ? 0 : 3*(h[i-1]+h[i])/((2*h[i]+h[i-1])/k[i-1]+(h[i]+2*h[i-1])/k[i]);
+  for(let i=0;i<n-1;i++) d+='C'+f(p[i][0]+h[i]/3)+','+f(p[i][1]+m[i]*h[i]/3)+' '+f(p[i+1][0]-h[i]/3)+','+f(p[i+1][1]-m[i+1]*h[i]/3)+' '+f(p[i+1][0])+','+f(p[i+1][1]);
+  return d;
+}
+
 // SVG Chart
 function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts){
   opts = opts || {};
   const tgt = opts.targetData || null;
-  const W=500, H=DASH_H, PL=60, PR=10, PT=18, PB=32;
+  const bars=!!opts.bars;                   // totals and counts are bars, averages are curves
+  const W=500, H=DASH_H, PL=60, PR=10, PT=bars?44:18, PB=32;
   const iW=W-PL-PR, iH=H-PT-PB;
   const nums=data.map(v=>{if(v===null||v===undefined||v==='') return null; const n=Number(v); return isNaN(n)?null:n;});
   const valid=nums.filter(v=>v!==null);
@@ -1388,7 +1404,7 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
   const yMin=Math.floor(rawMin/ystep)*ystep, yMax=Math.ceil(rawMax/ystep)*ystep;
   const yR=yMax-yMin||1;
   const nTicks=Math.round(yR/ystep);
-  const toX=i=>PL+(i/Math.max(nums.length-1,1))*iW;
+  const toX=i=>bars ? PL+(i+.5)/nums.length*iW : PL+(i/Math.max(nums.length-1,1))*iW;
   const toY=v=>PT+iH-((Math.min(Math.max(v,yMin),yMax)-yMin)/yR)*iH;
   // Avg
   const avg=(avgFmt&&valid.length)?valid.reduce((a,b)=>a+b,0)/valid.length:null;
@@ -1404,7 +1420,7 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
     const f=yAxisFmt||avgFmt||'#,##0';
     if(f==='sleep') return fmtV(v,f);
     const unit=/kg$/.test(f)?'kg':'';
-    if(ystep>=1000) return (Math.round(v/100)/10).toString().replace(/\.0$/,'')+'k'+unit;
+    if(ystep>=1000 && v) return (Math.round(v/100)/10).toString().replace(/\.0$/,'')+'k'+unit;
     const isInt=Math.abs(v-Math.round(v))<1e-6;
     return (isInt?Math.round(v).toLocaleString():Number(v).toFixed(1))+unit;
   };
@@ -1414,24 +1430,35 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
   const lastIdx=labels.length-1;
   // Always label the final point — otherwise the axis looks like it stops early
   const xlbls=labels.map((l,i)=>({l,x:toX(i),
-    show:(i%step===0 && (lastIdx-i)>=step*0.55) || i===lastIdx}));
+    show:(i%step===0 && (lastIdx-i)>=step*0.55 && toX(lastIdx)-toX(i)>=70) || i===lastIdx}));
   // Line path
-  let lp='',fp='';
+  let lp='';
   const pts=nums.map((v,i)=>v!==null?[toX(i),toY(v)]:null);
   const segs=[];let cur=[];
-  pts.forEach(p=>{if(p)cur.push(p);else if(cur.length){segs.push(cur);cur=[];}});
+  // Short gaps (e.g. a few days without a weigh-in) are bridged; long ones stay open
+  const maxGap=opts.bridge||0; let gap=0;
+  pts.forEach(p=>{ if(p){ if(cur.length && gap>maxGap){segs.push(cur);cur=[];} cur.push(p); gap=0; } else gap++; });
   if(cur.length)segs.push(cur);
   segs.forEach(seg=>{
-    if(seg.length===1){lp+='M'+seg[0][0]+','+seg[0][1]+' ';}
-    else{seg.forEach(([x,y],i)=>{lp+=i===0?'M'+x+','+y:'L'+x+','+y;});}
-    if(seg.length>1){fp+='M'+seg[0][0]+','+(PT+iH)+' ';seg.forEach(([x,y])=>{fp+='L'+x+','+y+' ';});fp+='L'+seg[seg.length-1][0]+','+(PT+iH)+' Z ';}
+    if(!bars) lp+=smoothPath(seg)+' ';
   });
+  let bp='';
+  if(bars){
+    const band=iW/nums.length, bw=Math.min(44,band*.64), y0=PT+iH;
+    nums.forEach((v,i)=>{
+      if(v===null) return;
+      const top=Math.min(toY(v),y0-3), r=Math.min(bw/2,7,(y0-top)), x=toX(i)-bw/2;
+      const faded = opts.barGoal && v<opts.barGoal;   // below the goal: lighter bar
+      bp+='<path d="M'+x.toFixed(1)+','+y0+'V'+(top+r).toFixed(1)+'q0,-'+r+' '+r+',-'+r+'h'+(bw-2*r).toFixed(1)+'q'+r+',0 '+r+','+r+'V'+y0+'Z" fill="'+color+'"'+(faded?' fill-opacity=".38"':'')+'/>';
+    });
+  }
   // Target curve path
   let tp='', tgtEnd=null;
   if(tgt){
     const tpts=tgt.map((v,i)=>(v===null||v===undefined||isNaN(v))?null:[toX(i),toY(v)]);
     let started=false;
-    tpts.forEach(p=>{ if(!p) return; tp += (started?'L':'M')+p[0]+','+p[1]; started=true; tgtEnd=p; });
+    if(bars){ const t=tpts.find(Boolean); if(t) tp='M'+PL+','+t[1]+'L'+(W-PR)+','+t[1]; }
+    else tpts.forEach(p=>{ if(!p) return; tp += (started?'L':'M')+p[0]+','+p[1]; started=true; tgtEnd=p; });
   }
   // Latest pill positioning
   const pW=92,pH=27;
@@ -1442,7 +1469,7 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
   const avgPillX=PL+iW*0.6;
   const cid='c'+(++chartSeq);
   CHART_REG[cid]={labels:labels,data:nums,tgt:tgt||null,fmt:(avgFmt||yAxisFmt||'#,##0'),
-                  W:W,PL:PL,iW:iW,n:nums.length};
+                  W:W,PL:PL,iW:iW,n:nums.length,bars:bars};
   return '<svg data-cid="'+cid+'" onclick="chartTap(event)" viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block;cursor:pointer;" font-family="Google Sans Flex,Figtree,sans-serif">'
     // Grid lines — subtle, only 4
     +ticks.map(t=>'<line x1="'+PL+'" y1="'+t.y+'" x2="'+(W-PR)+'" y2="'+t.y+'" stroke="#e6e6e6" stroke-width="1"/>').join('')
@@ -1450,7 +1477,7 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
     +ticks.map(t=>'<text x="'+(PL-7)+'" y="'+(t.y+5)+'" text-anchor="end" font-size="16" fill="#999999" font-weight="700">'+t.l+'</text>').join('')
     // X labels — larger
     +xlbls.filter(l=>l.show).map((l,k,arr)=>{
-        const anchor=l.x<=PL+1?'start':(l.x>=W-PR-1?'end':'middle');
+        const anchor=l.x<=PL+1?'start':(l.x>=W-PR-(bars&&nums.length>12?20:1)?'end':'middle');
         return '<text x="'+l.x+'" y="'+(H-8)+'" text-anchor="'+anchor+'" font-size="15" fill="#999999">'+l.l+'</text>';
       }).join('')
     // Fill area
@@ -1469,7 +1496,8 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
         +(lbl?'<text x="'+(flip?mx-7:mx+7)+'" y="'+(PT+13)+'" text-anchor="'+(flip?'end':'start')
           +'" font-size="14" fill="#8a8a8a" font-weight="600">'+lbl+'</text>':'');
     })()
-    // Target curve — dashed, behind the real line
+    +bp
+    // Target curve — dashed
     +(tp?'<path d="'+tp+'" fill="none" stroke="#2f8f5b" stroke-width="4" stroke-dasharray="9,6" stroke-linejoin="round" stroke-linecap="round" opacity="0.95"/>':'')
     // Goal endpoint
     +(tgtEnd?'<circle cx="'+tgtEnd[0]+'" cy="'+tgtEnd[1]+'" r="7" fill="#2f8f5b" stroke="white" stroke-width="2.5"/>':'')
@@ -1483,8 +1511,8 @@ function makeSVG(labels, data, color, avgFmt, yAxisFmt, yAxisMin, yAxisMax, opts
     :'')
     // Latest dot + pill
     +(lv!==null?
-      '<circle cx="'+lx+'" cy="'+ly+'" r="6" fill="'+color+'" stroke="white" stroke-width="2.5"/>'
-      +'<rect x="'+px+'" y="'+py+'" width="'+pW+'" height="'+pH+'" rx="6" fill="'+color+'" opacity=".93"/>'
+      (bars?'':'<circle cx="'+lx+'" cy="'+ly+'" r="6" fill="'+color+'" stroke="white" stroke-width="2.5"/>')
+      +'<rect x="'+px+'" y="'+py+'" width="'+pW+'" height="'+pH+'" rx="6" fill="'+color+'"'+(bars?' stroke="#ffffff" stroke-width="2.5"':' opacity=".93"')+'/>'
       +'<text x="'+(px+pW/2)+'" y="'+(py+18)+'" text-anchor="middle" font-size="15" fill="white" font-weight="700">'+llbl+'</text>'
     :'')
     +'</svg>';
@@ -1499,7 +1527,7 @@ function chartTap(e){
   if(!reg||!reg.n) return;
   const r=svg.getBoundingClientRect();
   const vbx=(e.clientX-r.left)/r.width*reg.W;
-  let i=Math.round((vbx-reg.PL)/reg.iW*(reg.n-1));
+  let i=reg.bars ? Math.floor((vbx-reg.PL)/reg.iW*reg.n) : Math.round((vbx-reg.PL)/reg.iW*(reg.n-1));
   i=Math.max(0,Math.min(reg.n-1,i));
 
   // Snap to the closest point that actually has a value
@@ -1688,7 +1716,7 @@ function renderCharts(){
       }
     }
     cards.push({id:'bodyweight',name:'Bodyweight',color:'#0b57d0',data:bwData,fmt:'0.0',unit:'kg',html:buildChart('Bodyweight',bwLabels,bwData,'#0b57d0','0.0kg','0.0kg',58,70,null,
-      {action:bwAction, titleExtra:statusPill, legend:bwLegend, targetData:bwTarget,
+      {bridge:7, action:bwAction, titleExtra:statusPill, legend:bwLegend, targetData:bwTarget,
        markIndex: goalMarkIdx,
        markLabel: goal ? 'Goal started '+fmtDate(goal.createdDate) : ''})});
 
@@ -1716,14 +1744,14 @@ function renderCharts(){
     const gSel = gm==='minutes' ? {data:minData,fmt:'#,##0',unit:'min',title:(wkMode?'Workout minutes per day':'Workout minutes per week')}
                : gm==='kcal' ? {data:kcalData,fmt:'#,##0',unit:'kcal',title:(wkMode?'Calories burned per day':'Calories burned per week')}
                : {data:gymData,fmt:'int',unit:wkMode?'so far':'/wk',title:(wkMode?'Workouts this week':'Workouts per week')};
-    const gOpts = gm==='sessions' ? {targetData:gymW.map(()=>WORKOUT_TARGET), legend:'<span><i class="legend-swatch dash"></i>Goal: '+WORKOUT_TARGET+' a week</span>'} : null;
+    const gOpts = gm==='sessions' ? {bars:true, barGoal:wkMode?0:WORKOUT_TARGET, targetData:gymW.map(()=>WORKOUT_TARGET), legend:'<span><i class="legend-swatch dash"></i>Goal: '+WORKOUT_TARGET+' a week</span>'} : {bars:true};
     cards.push({id:'gym',name:'Workouts',color:'#1e8e3e',data:gSel.data,fmt:gSel.fmt,unit:gSel.unit,
-      tileData:gymData,tileFmt:'int',tileUnit:wkMode?'so far':'/wk',deltaText:gymDelta,
+      tileBars:true,tileData:gymData,tileFmt:'int',tileUnit:wkMode?'so far':'/wk',deltaText:gymDelta,
       html:buildChart(gSel.title,gymW.map(w=>w.label),gSel.data,'#1e8e3e',gm==='sessions'?'0.0':'#,##0',gm==='sessions'?'0.0':'#,##0',0,gm==='sessions'?WORKOUT_TARGET:undefined,gPills,gOpts)});
 
     // ── Steps ──
     const st=weeklyAvgData(filtered,'steps',parseInt);
-    cards.push({id:'steps',name:'Steps',color:'#00796b',data:st.data,fmt:'#,##0',unit:'',html:buildChart(per()+' steps',st.labels,st.data,'#00796b','#,##0','#,##0')});
+    cards.push({id:'steps',name:'Steps',color:'#00796b',data:st.data,fmt:'#,##0',unit:'',html:buildChart(per()+' steps',st.labels,st.data,'#00796b','#,##0','#,##0',0,10000)});
 
     // ── Calories ──
     const ca=weeklyAvgData(filtered,'calories',parseInt);
@@ -1731,7 +1759,7 @@ function renderCharts(){
 
     // ── Protein — weekly average of days with protein logged ──
     const pr=weeklyAvgData(filtered,'protein',parseFloat);
-    cards.push({id:'protein',name:'Protein',color:'#6a4ddb',data:pr.data,fmt:'#,##0',unit:'g',html:buildChart(per()+' protein',pr.labels,pr.data,'#6a4ddb','#,##0','#,##0')});
+    cards.push({id:'protein',name:'Protein',color:'#6a4ddb',data:pr.data,fmt:'#,##0',unit:'g',html:buildChart(per()+' protein',pr.labels,pr.data,'#6a4ddb','#,##0','#,##0',0,120)});
 
 
     // ── Sleep ──
@@ -1771,7 +1799,7 @@ function renderCharts(){
   </div>`;
   const sd=weeklyStudyCalc(filtered);
   let srun=0; const sdData = isWeekRange() ? sd.data.map(v=>(srun+=v)) : sd.data;
-  cards.push({id:'study',name:'Study days',color:'#0b57d0',data:sdData,fmt:'int',unit:isWeekRange()?'so far':'/wk',html:buildChart(isWeekRange()?'Study days this week':'Weekly study activity',sd.labels,sdData,'#0b57d0','0.0','#,##0',0,7,pillsHTML)});
+  cards.push({id:'study',tileBars:true,name:'Study days',color:'#0b57d0',data:sdData,fmt:'int',unit:isWeekRange()?'so far':'/wk',html:buildChart(isWeekRange()?'Study days this week':'Weekly study activity',sd.labels,sdData,'#0b57d0','0.0','#,##0',0,7,pillsHTML,{bars:true})});
 
   paintDashboard(cards);
 }
@@ -1799,14 +1827,16 @@ function moodSummary(filtered){
   const n=t.good+t.normal+t.bad, pct=x=>n?Math.round(x/n*100)+'%':'\u2014';
   return { n, good:pct(t.good), normal:pct(t.normal), bad:pct(t.bad), series:Object.keys(weeks).sort().map(k=>weeks[k].g/weeks[k].n*100) };
 }
-function sparkSVG(vals,color){
+function sparkSVG(vals,color,bars){
   const W=150,H=56;
   if(vals.length<2) return '<svg class="tile-spark" viewBox="0 0 '+W+' '+H+'" aria-hidden="true"></svg>';
+  if(bars){
+    const mx=Math.max(...vals)||1, band=(W-4)/vals.length, bw=Math.min(14,band*.64), r=Math.min(bw/2,2.5);
+    return '<svg class="tile-spark" viewBox="0 0 '+W+' '+H+'" aria-hidden="true">'+vals.map((v,i)=>{ const h=Math.max(2,v/mx*(H-8));
+      return '<rect x="'+(2+(i+.5)*band-bw/2).toFixed(1)+'" y="'+(H-3-h).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+r.toFixed(1)+'" fill="'+(color||'#0b57d0')+'"/>'; }).join('')+'</svg>';
+  }
   const lo=Math.min(...vals), hi=Math.max(...vals), sp=(hi-lo)||1;
-  const pts=vals.map((v,i)=>[3+i*(W-6)/(vals.length-1), (hi===lo?H/2:H-5-(v-lo)/sp*(H-10))]);
-  let d='M'+pts[0][0].toFixed(1)+' '+pts[0][1].toFixed(1);
-  for(let i=1;i<pts.length;i++){ const mx=((pts[i-1][0]+pts[i][0])/2).toFixed(1);
-    d+=' C'+mx+' '+pts[i-1][1].toFixed(1)+' '+mx+' '+pts[i][1].toFixed(1)+' '+pts[i][0].toFixed(1)+' '+pts[i][1].toFixed(1); }
+  const d=smoothPath(vals.map((v,i)=>[3+i*(W-6)/(vals.length-1), (hi===lo?H/2:H-5-(v-lo)/sp*(H-10))]));
   return '<svg class="tile-spark" viewBox="0 0 '+W+' '+H+'" aria-hidden="true"><path d="'+d+'" fill="none" stroke="'+(color||'#0b57d0')+'" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 function dashTile(c){
@@ -1815,7 +1845,7 @@ function dashTile(c){
   if(c.mood){ val=c.mood.good; delta=c.mood.n?'good days':'No mood logged'; spark=sparkSVG(c.mood.series,'#1e8e3e'); }
   else { const t=c.tileData?{data:c.tileData,fmt:c.tileFmt||c.fmt}:c, u=c.tileData?c.tileUnit:c.unit, n=dashNums(t);
     val=n.length?dashFmt(n[n.length-1],t.fmt)+(u?' <small>'+u+'</small>':''):'\u2014';
-    delta=n.length?(c.deltaText||dashDiff(t,n)||'1 reading'):'No data yet'; spark=sparkSVG(n,c.color); }
+    delta=n.length?(c.deltaText||dashDiff(t,n)||'1 reading'):'No data yet'; spark=sparkSVG(n,c.color,c.tileBars); }
   return '<button class="tile" onclick="openChart(\''+c.id+'\')"><span class="tile-name">'+c.name+CH+'</span>'
     +'<span class="tile-val">'+val+'</span><span class="tile-delta">'+delta+'</span>'+spark+'</button>';
 }
@@ -2424,7 +2454,7 @@ function showDiag(){
   const L=[];
   const row=(k,v)=>L.push('<div><b style="color:#1a1a1a">'+k+':</b> '+v+'</div>');
   const bw=entries.filter(e=>e.bodyweight);
-  row("version","v84");
+  row("version","v85");
   row('last load error', window.__lastLoadError || 'none');
   row('script version', window.__scriptVersion || '<span style="color:#c0392b">unknown — old Apps Script</span>');
   const _c=readCache(); row('cache', _c ? _c.rows.length+' rows, saved '+new Date(_c.at).toLocaleTimeString() : 'empty');
